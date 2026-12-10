@@ -1070,34 +1070,27 @@ def parse_json_response(raw):
 # 10. EMAIL NOTIFICATIONS
 # ============================================================
 
+
 def send_inquiry_email(lead):
+    api_key = os.getenv("RESEND_API_KEY", "").strip()
+    recipient = os.getenv("MAIL_TO", "").strip()
+    sender = os.getenv(
+        "EMAIL_FROM",
+        "LOGA.EXE <onboarding@resend.dev>"
+    ).strip()
 
-    username = os.getenv("MAIL_USERNAME")
-    password = os.getenv("MAIL_APP_PASSWORD")
+    if not api_key:
+        raise RuntimeError("RESEND_API_KEY is missing.")
 
-    recipient = os.getenv(
-        "MAIL_TO",
-        "loga8@gmail.com"
-    )
+    if not recipient:
+        raise RuntimeError("MAIL_TO is missing.")
 
-    if not username or not password:
-
-        raise RuntimeError(
-            "Email credentials are missing."
-        )
-
-    msg = EmailMessage()
-
-    msg["Subject"] = (
-        f"New LOGA.EXE Inquiry - {lead['category']}"
-    )
-
-    msg["From"] = username
-    msg["To"] = recipient
-    msg["Reply-To"] = lead["email"]
-
-    msg.set_content(
-        f"""
+    payload = {
+        "from": sender,
+        "to": [recipient],
+        "reply_to": lead["email"],
+        "subject": f"New LOGA.EXE Inquiry - {lead['category']}",
+        "text": f"""
 NEW INQUIRY FROM LOGA.EXE
 
 Name: {lead['name']}
@@ -1110,30 +1103,34 @@ CLIENT REQUIREMENT:
 
 Received: {lead['created_at']}
 """
+    }
+
+    response = requests.post(
+        "https://api.resend.com/emails",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json"
+        },
+        json=payload,
+        timeout=30
     )
 
-    context = ssl.create_default_context()
-
-    with smtplib.SMTP(
-        "smtp.gmail.com",
-        587,
-        timeout=30
-    ) as smtp:
-
-        smtp.ehlo()
-
-        smtp.starttls(context=context)
-
-        smtp.ehlo()
-
-        smtp.login(
-            username,
-            password
+    if not response.ok:
+        logger.error(
+            "Resend API failed: HTTP %s - %s",
+            response.status_code,
+            response.text[:1000]
         )
+        response.raise_for_status()
 
-        smtp.send_message(msg)
+    result = response.json()
 
-    logger.info("Inquiry email sent successfully.")
+    logger.info(
+        "Inquiry email accepted by Resend. Email ID: %s",
+        result.get("id", "unknown")
+    )
+
+    return result
 
 
 # ============================================================
